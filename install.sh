@@ -118,6 +118,22 @@ _ensure_packages() {
     fi
 }
 
+# Run a vendored (third-party) install.sh inside directory $1 without letting
+# its failure kill the rest of our own script. These are outside our control
+# and can trip on environment-specific things we don't depend on ourselves —
+# e.g. MacTahoe-icon-theme's installer calls gtk-update-icon-cache, which
+# isn't present on every system and isn't required for the icon files
+# themselves to be installed correctly. The Glass effect (the actual point
+# of this script) shouldn't be blocked by a cosmetic step in someone else's
+# installer failing.
+_run_vendor_installer() {
+    local dir="$1"
+    if ! ( cd "$dir" && chmod +x install.sh && ./install.sh ); then
+        echo "    Warning: $dir/install.sh exited with an error." >&2
+        echo "    Continuing with the rest of the script — see the output above for why." >&2
+    fi
+}
+
 # Clone, build, and install a KWin effect plugin from source. Only Glass
 # uses this now, on every distro — kept general in case another plugin
 # needs the same build pattern later.
@@ -200,11 +216,7 @@ install_mactahoe_kde_theme() {
 
     _step 1 "Installing MacTahoe KDE global theme..."
     _clone_or_skip https://github.com/vinceliuice/MacTahoe-kde.git MacTahoe-kde
-    (
-        cd MacTahoe-kde
-        chmod +x install.sh
-        ./install.sh
-    )
+    _run_vendor_installer MacTahoe-kde
 }
 
 # ============================================================================
@@ -291,11 +303,7 @@ install_mactahoe_icon_theme() {
 
     _step 4 "Installing MacTahoe icon theme..."
     _clone_or_skip https://github.com/vinceliuice/MacTahoe-icon-theme.git MacTahoe-icon-theme
-    (
-        cd MacTahoe-icon-theme
-        chmod +x install.sh
-        ./install.sh
-    )
+    _run_vendor_installer MacTahoe-icon-theme
 }
 
 print_post_install_instructions() {
@@ -476,7 +484,6 @@ main() {
     preflight_checks
     _sudo_keepalive_start
     install_mactahoe_kde_theme
-    install_yay
     install_kwin_build_deps
     install_kvantum
     install_mactahoe_icon_theme

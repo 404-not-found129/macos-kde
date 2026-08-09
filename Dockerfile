@@ -25,6 +25,10 @@ RUN useradd -m -G wheel builder && \
 
 USER builder
 WORKDIR /home/builder/macos-kde
+# WORKDIR creates the directory as root even after USER switches to builder
+# (a known Docker quirk) — without this, install.sh can't git-clone anything
+# into its own working directory at runtime.
+RUN sudo chown builder:builder /home/builder/macos-kde
 COPY --chown=builder:builder install.sh README.md ./
 
 CMD ["bash"]
