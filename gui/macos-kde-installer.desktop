@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install macos-kde
+Comment=macOS-style installer for the macos-kde theme
+Exec=/home/jackson/macos-kde/install-gui.sh
+Icon=system-software-install
+Terminal=false
+Categories=System;

@@ -6,6 +6,18 @@ global theme and [icon theme](https://github.com/vinceliuice/MacTahoe-icon-theme
 plus a top menu bar and app dock with a clear "Liquid Glass" refraction effect
 (no blur/frosting) instead of the stock flat blur.
 
+## Contents
+
+- [Requirements](#requirements)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [What it installs](#what-it-installs)
+- [Liquid Glass dock effect](#liquid-glass-dock-effect)
+- [After installing](#after-installing)
+- [Repository layout](#repository-layout)
+- [Development sandbox (Docker)](#development-sandbox-docker)
+- [Known issues](#known-issues)
+
 ## Requirements
 
 - Arch Linux or an Arch-based distro (`pacman`)
@@ -14,13 +26,58 @@ plus a top menu bar and app dock with a clear "Liquid Glass" refraction effect
   live `~/.config/kwinrc` / `~/.config/kwinrulesrc`
 
 To try changes to the script without touching your real desktop, see
-[Development sandbox](#development-sandbox) below.
+[Development sandbox](#development-sandbox-docker) below.
+
+## Getting started
+
+Clone the repo and make the scripts executable (they usually already are,
+but `git` doesn't always preserve that bit depending on how you got the
+files):
+
+```bash
+git clone https://github.com/404-not-found129/macos-kde.git macos-kde
+cd macos-kde
+chmod +x install.sh install-gui.sh
+```
+
+Then pick one of three ways to actually install, in order of how much
+hand-holding you want:
+
+1. **`./install.sh`** — the real thing, run directly. Fastest, no extra
+   dependencies. See [Usage](#usage).
+2. **`./install-gui.sh`** *(beta)* — a graphical wizard on top of the same
+   script. Installs [PySide6](https://pypi.org/project/PySide6/) the first
+   time you run it. See [Usage](#usage).
+3. **Docker sandbox** — build-tests the script's logic without touching your
+   real desktop at all. Useful for reviewing changes before running them for
+   real, not for actually installing the theme. See
+   [Development sandbox](#development-sandbox-docker).
 
 ## Usage
 
 ```bash
 ./install.sh
 ```
+
+Or, for a macOS-Installer-style wizard instead of the raw terminal script:
+
+```bash
+./install-gui.sh
+```
+
+**This is in beta** — it's had visual/rendering checks on one machine but not
+broad testing across terminals, window managers, or PySide6 versions. If
+something looks wrong or breaks, `./install.sh` is the reliable fallback; it
+does exactly the same work.
+
+This installs [PySide6](https://pypi.org/project/PySide6/) on first run if
+it's missing, then opens a GUI: a welcome screen, sliders for refraction
+strength and dock opacity, and an "Install" step. It doesn't reimplement
+anything — clicking Install just opens a real terminal window running
+`install.sh` with your chosen options, so the sudo prompt and AUR PKGBUILD
+review still work exactly as they do from the command line. A
+`gui/macos-kde-installer.desktop` file is included if you want it in your
+app launcher.
 
 You'll be asked for your `sudo` password once, up front — it's cached in the
 background for the rest of the run. `makepkg` will still stop and ask you to
@@ -77,24 +134,66 @@ LIQUID_GLASS_REFRACTION_STRENGTH=16 ./install.sh
 - **Glass effect**: enabled automatically. If it doesn't show as active,
   enable it manually under System Settings > Apps & Windows > Desktop Effects.
 
-## Development sandbox
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `install.sh` | The actual installer. Everything else is a wrapper around this. |
+| `install-gui.sh` | Bootstraps PySide6, then launches the GUI wizard. |
+| `gui/install_gui.py` | The GUI itself (welcome screen, sliders, install step). |
+| `gui/macos-kde-installer.desktop` | Optional app-launcher entry for the GUI. |
+| `Dockerfile` / `.dockerignore` | The development sandbox — see below. |
+| `.vscode/launch.json` | `bashdb` debug config for stepping through `install.sh` in VS Code (requires the [Bash Debug](https://marketplace.visualstudio.com/items?itemName=rogalmic.bash-debug) extension). |
+
+## Development sandbox (Docker)
 
 A `Dockerfile` is included for exercising the script's package-install and
 build logic in isolation — useful when changing `install.sh` itself, since
 running it directly against a real desktop means a broken KWin build can
 crash your live session (see [Usage](#usage) above).
 
+**Build the image** (Arch + `base-devel`, with `yay` and all of
+`install.sh`'s build dependencies — `cmake`, `extra-cmake-modules`,
+`qt6-tools`, `kwin`, `kconfig` — pre-installed):
+
 ```bash
 docker build -t macos-kde-sandbox .
+```
+
+**Run it interactively** and try the script from inside:
+
+```bash
 docker run -it macos-kde-sandbox
 ./install.sh
+```
+
+Because `yay` is already built into the image, a run starts from the same
+"already installed, skip" state a real second run on a host would — so it
+mainly exercises the `kwin-effects-forceblur` and Glass-effect build steps,
+which are the parts most likely to break on a dependency change.
+
+**Check a single thing without a full run**, e.g. confirming the script still
+parses or that a specific tool exists in the image:
+
+```bash
+docker run --rm macos-kde-sandbox bash -n install.sh
+docker run --rm macos-kde-sandbox bash -c 'command -v kwriteconfig6 && command -v yay'
+```
+
+**Rebuild after changing the Dockerfile itself** (e.g. adding a new
+dependency) with `--no-cache` if you need to force a fresh `pacman` sync
+rather than reusing cached layers:
+
+```bash
+docker build --no-cache -t macos-kde-sandbox .
 ```
 
 **This does not apply the theme or run the Glass effect** — there's no
 display server, D-Bus session bus, or `kwin`/`plasmashell` process inside a
 container, so those parts have nothing to attach to. It's for catching
 packaging/build/config-writing bugs before they reach your actual desktop,
-not for previewing the result.
+not for previewing the result. The GUI (`install-gui.sh`) also won't run
+here for the same reason — no display server to show a window on.
 
 ## Known issues
 
