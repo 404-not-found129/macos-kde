@@ -65,19 +65,25 @@ Or, for a macOS-Installer-style wizard instead of the raw terminal script:
 ./install-gui.sh
 ```
 
-**This is in beta** — it's had visual/rendering checks on one machine but not
-broad testing across terminals, window managers, or PySide6 versions. If
-something looks wrong or breaks, `./install.sh` is the reliable fallback; it
-does exactly the same work.
+**This is in beta** — it's had visual/rendering checks and an automated
+success/failure test pass on one machine, but not broad testing across
+window managers or PySide6 versions. If something looks wrong or breaks,
+`./install.sh` is the reliable fallback; it does exactly the same work.
 
 This installs [PySide6](https://pypi.org/project/PySide6/) on first run if
 it's missing, then opens a GUI: a welcome screen, sliders for refraction
 strength and dock opacity, and an "Install" step. It doesn't reimplement
-anything — clicking Install just opens a real terminal window running
-`install.sh` with your chosen options, so the sudo prompt and AUR PKGBUILD
-review still work exactly as they do from the command line. A
-`gui/macos-kde-installer.desktop` file is included if you want it in your
-app launcher.
+anything — clicking Install runs `install.sh` with your chosen options in a
+real pseudo-terminal (pty) embedded directly in the window, rather than
+popping up a separate terminal app. The sudo password prompt and AUR
+PKGBUILD review still happen exactly as they do on the command line — they
+just show up in the log panel and an inline input field instead of a
+separate window; the input field auto-masks itself when it detects a
+password prompt. The Installing screen stays up for at least 30 seconds
+even if the real work finishes faster, driven by a real (not fake)
+progress bar parsed from install.sh's own step markers, so it doesn't flash
+by too quickly to read. A `gui/macos-kde-installer.desktop` file is included
+if you want it in your app launcher.
 
 You'll be asked for your `sudo` password once, up front — it's cached in the
 background for the rest of the run. `makepkg` will still stop and ask you to
