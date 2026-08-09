@@ -2,10 +2,9 @@
 #
 # Installs the MacTahoe KDE global theme + icon theme, along with the
 # supporting tools needed to get the "macOS on KDE" look:
-#   - yay (AUR helper, Arch only)
-#   - kwin-effects-forceblur (for the Better Blur KWin effect)
 #   - kvantum (Qt theming engine)
-#   - Glass (fork of forceblur, refraction effect scoped to the panel)
+#   - Glass (fork of kwin-effects-forceblur, tuned for maximum fidelity to
+#     real macOS Liquid Glass, scoped exclusively to the panel/dock)
 #
 # Targets KDE Plasma 6 on Arch (pacman), Debian/Ubuntu/KDE-neon (apt),
 # Fedora (dnf), or openSUSE (zypper). Only the pacman path has actually been
@@ -22,7 +21,7 @@ set -euo pipefail
 # are quick gates rather than install work). The GUI wizard parses these
 # "==> [n/N] ..." lines to drive a real, accurate progress bar instead of a
 # fake time-based animation — keep this in sync with the _step calls below.
-TOTAL_STEPS=9
+TOTAL_STEPS=8
 _step() {
     echo "==> [$1/$TOTAL_STEPS] $2"
 }
@@ -67,7 +66,7 @@ _pkg_installed() {
 
 _pkg_install() {
     case "$PKG_MANAGER" in
-        pacman) yay -S --needed --noconfirm "$@" ;;
+        pacman) sudo pacman -S --needed --noconfirm "$@" ;;
         apt)    sudo apt-get install -y "$@" ;;
         dnf)    sudo dnf install -y "$@" ;;
         zypper) sudo zypper --non-interactive install "$@" ;;
@@ -119,9 +118,9 @@ _ensure_packages() {
     fi
 }
 
-# Clone, build, and install a KWin effect plugin from source. Shared by
-# Better Blur (non-Arch) and Glass (all distros) since they use the same
-# CMake-based build and their dependency lists overlap almost completely.
+# Clone, build, and install a KWin effect plugin from source. Only Glass
+# uses this now, on every distro — kept general in case another plugin
+# needs the same build pattern later.
 _build_kwin_plugin() {
     local repo_url="$1" name="$2" plugin_glob="$3"
     local stamp_file="$HOME/.cache/kwin-${name}-built-version"
@@ -209,33 +208,11 @@ install_mactahoe_kde_theme() {
 }
 
 # ============================================================================
-# yay (AUR helper) — Arch only; other distros build from source directly
-# ============================================================================
-
-install_yay() {
-    if [[ "$PKG_MANAGER" != "pacman" ]]; then
-        _step 2 "Skipping yay (Arch/AUR-only, not used on $PKG_MANAGER)."
-        return
-    fi
-    if command -v yay >/dev/null 2>&1; then
-        _step 2 "yay already installed, skipping."
-        return
-    fi
-    _step 2 "Installing yay (AUR helper)..."
-    sudo pacman -S --needed base-devel
-    _clone_or_skip https://aur.archlinux.org/yay.git yay
-    (
-        cd yay
-        makepkg -si
-    )
-}
-
-# ============================================================================
-# KWin effect build dependencies (Better Blur + Glass share these)
+# KWin effect build dependencies
 # ============================================================================
 
 install_kwin_build_deps() {
-    _step 3 "Installing KWin effect build dependencies..."
+    _step 2 "Installing KWin effect build dependencies..."
     case "$PKG_MANAGER" in
         pacman)
             _ensure_packages cmake extra-cmake-modules qt6-tools kwin
@@ -278,36 +255,24 @@ install_kwin_build_deps() {
 }
 
 # ============================================================================
-# Blur effect + Kvantum theming engine
+# Kvantum theming engine
+#
+# kwin-effects-forceblur ("Better Blur") used to be installed here too, but
+# it's gone: it's the same fork lineage as Glass (see below) and shares its
+# exact kwinrc config group, "Effect-blurplus" — running both means whichever
+# configures last silently overwrites the other's settings. It was also
+# separately known to fail to build against several kwin releases (missing
+# wayland/blur.h). Glass already covers the dock; general window blur isn't
+# handled by this script.
 # ============================================================================
 
-install_blur_and_kvantum() {
-    _step 4 "Installing Better Blur + Kvantum..."
+install_kvantum() {
+    _step 3 "Installing Kvantum..."
     case "$PKG_MANAGER" in
-        pacman)
-            # kwin-effects-forceblur (AUR, "-git") tracks upstream HEAD and
-            # can fail to build against whatever kwin version Arch currently
-            # ships — its own blur.cpp unconditionally includes
-            # wayland/blur.h, which isn't present in every kwin package
-            # release. That's an upstream compatibility issue, not fixable
-            # from here; _ensure_packages treats it as non-fatal.
-            _ensure_packages kwin-effects-forceblur kvantum
-            ;;
-        apt)
-            _ensure_packages qt6-style-kvantum
-            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
-                forceblur "forceblur*.so"
-            ;;
-        dnf)
-            _ensure_packages kvantum
-            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
-                forceblur "forceblur*.so"
-            ;;
-        zypper)
-            _ensure_packages kvantum-manager
-            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
-                forceblur "forceblur*.so"
-            ;;
+        pacman) _ensure_packages kvantum ;;
+        apt)    _ensure_packages qt6-style-kvantum ;;
+        dnf)    _ensure_packages kvantum ;;
+        zypper) _ensure_packages kvantum-manager ;;
     esac
 }
 
@@ -320,11 +285,11 @@ install_mactahoe_icon_theme() {
     # (confirmed by reading it) — if it's already there, skip reinstalling.
     local marker="$HOME/.local/share/icons/MacTahoe"
     if [[ -d "$marker" ]]; then
-        _step 5 "MacTahoe icon theme already installed, skipping."
+        _step 4 "MacTahoe icon theme already installed, skipping."
         return
     fi
 
-    _step 5 "Installing MacTahoe icon theme..."
+    _step 4 "Installing MacTahoe icon theme..."
     _clone_or_skip https://github.com/vinceliuice/MacTahoe-icon-theme.git MacTahoe-icon-theme
     (
         cd MacTahoe-icon-theme
@@ -339,16 +304,9 @@ print_post_install_instructions() {
 To apply the theme:
   System Settings > Colors & Themes > Global Theme > MacTahoe-dark
 
-For the GTK app blur effect, enable the "Better Blur" KWin extension:
-  System Settings > Window Management > Desktop Effects > Better Blur (enable it)
-
-  Open Better Blur > Configure:
-    - Force blur active
-    - Blur all, except matching
-
-  Open Rounded Corners:
-    - Window top corner radius: 24
-    - Window bottom corner radius: 24
+The Glass dock/panel effect is enabled and configured automatically — see
+above for confirmation, or check System Settings > Apps & Windows > Desktop
+Effects if it doesn't look active.
 EOF
 }
 
@@ -369,16 +327,16 @@ install_liquid_glass_dock() {
     local refraction_strength="${LIQUID_GLASS_REFRACTION_STRENGTH:-12}"
     local dock_opacity="${LIQUID_GLASS_DOCK_OPACITY:-85}"
 
-    _step 6 "Building/installing the Glass KWin effect..."
+    _step 5 "Building/installing the Glass KWin effect..."
     _build_kwin_plugin "$repo_url" glass "glass*.so"
 
-    _step 7 "Writing KWin blur/refraction configuration..."
+    _step 6 "Writing KWin blur/refraction configuration..."
     _glass_configure_kwin "$refraction_strength"
 
-    _step 8 "Adding window rule for the panel (${dock_opacity}% opacity)..."
+    _step 7 "Adding window rule for the panel (${dock_opacity}% opacity)..."
     _glass_add_dock_rule "$dock_opacity"
 
-    _step 9 "Activating the effect..."
+    _step 8 "Activating the effect..."
     _glass_activate_effect
 
     echo "Done. If 'Glass' isn't active, enable it under"
@@ -418,6 +376,30 @@ _glass_configure_kwin() {
     # Rounder falloff (real range 2-22, "Linear" to "Round") for a soft,
     # lens-like curve at the edge instead of a sharp linear bend.
     kwriteconfig6 --file kwinrc --group "$group" --key RefractionNormalPow --type double 12
+    # Only meaningful in physically-based mode. RefractionBevelIntensity
+    # (real range 5-15) scales the silhouette tilt — pushed toward the high
+    # end for a pronounced rounded-lens edge instead of a flat pane.
+    # RefractionOffsetStrength (real range 0-20) pulls content sideways based
+    # on position within the window — the "things visibly shift as they pass
+    # behind the glass" parallax that reads as real depth, not just blur.
+    kwriteconfig6 --file kwinrc --group "$group" --key RefractionBevelIntensity --type int 13
+    kwriteconfig6 --file kwinrc --group "$group" --key RefractionOffsetStrength --type double 11
+    # A faint white base tint (~8% alpha) plus auto-adjust so its strength
+    # scales with whatever's behind the panel instead of sitting at a fixed
+    # opacity — closer to how real Liquid Glass's tint responds to content
+    # rather than looking like a flat color wash.
+    kwriteconfig6 --file kwinrc --group "$group" --key TintColor "#15FFFFFF"
+    kwriteconfig6 --file kwinrc --group "$group" --key AutoTintAlpha --type bool true
+    kwriteconfig6 --file kwinrc --group "$group" --key AutoTintAlphaMin --type int 5
+    kwriteconfig6 --file kwinrc --group "$group" --key AutoTintAlphaMax --type int 25
+    # Brighter edges add a subtle specular rim, matching the highlighted
+    # bevel real glass gets from light hitting its curved edge.
+    # EdgeLightingDock is an *exclude* checkbox ("Don't apply brighter to
+    # dock") despite the name — false here means the dock is NOT excluded,
+    # i.e. it does get the edge lighting. Confirmed against the actual KCM
+    # UI label, not guessed from the key name.
+    kwriteconfig6 --file kwinrc --group "$group" --key EdgeLighting --type bool true
+    kwriteconfig6 --file kwinrc --group "$group" --key EdgeLightingDock --type bool false
     # Scope the whole effect to the panel only, rather than every window.
     # Both the top bar and the app dock in MacTahoe-kde's layout templates
     # are native Plasma panels owned by the plasmashell process, so this one
@@ -496,7 +478,7 @@ main() {
     install_mactahoe_kde_theme
     install_yay
     install_kwin_build_deps
-    install_blur_and_kvantum
+    install_kvantum
     install_mactahoe_icon_theme
     install_liquid_glass_dock
     print_post_install_instructions
