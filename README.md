@@ -13,6 +13,9 @@ plus a top menu bar and app dock with a clear "Liquid Glass" refraction effect
 - An active graphical session — the script reloads KWin and writes to your
   live `~/.config/kwinrc` / `~/.config/kwinrulesrc`
 
+To try changes to the script without touching your real desktop, see
+[Development sandbox](#development-sandbox) below.
+
 ## Usage
 
 ```bash
@@ -73,6 +76,25 @@ LIQUID_GLASS_REFRACTION_STRENGTH=16 ./install.sh
   then configure force-blur and rounded corners (24px top/bottom) there.
 - **Glass effect**: enabled automatically. If it doesn't show as active,
   enable it manually under System Settings > Apps & Windows > Desktop Effects.
+
+## Development sandbox
+
+A `Dockerfile` is included for exercising the script's package-install and
+build logic in isolation — useful when changing `install.sh` itself, since
+running it directly against a real desktop means a broken KWin build can
+crash your live session (see [Usage](#usage) above).
+
+```bash
+docker build -t macos-kde-sandbox .
+docker run -it macos-kde-sandbox
+./install.sh
+```
+
+**This does not apply the theme or run the Glass effect** — there's no
+display server, D-Bus session bus, or `kwin`/`plasmashell` process inside a
+container, so those parts have nothing to attach to. It's for catching
+packaging/build/config-writing bugs before they reach your actual desktop,
+not for previewing the result.
 
 ## Known issues
 
