@@ -18,6 +18,15 @@
 
 set -euo pipefail
 
+# Total numbered installation phases (excludes preflight/sudo-request, which
+# are quick gates rather than install work). The GUI wizard parses these
+# "==> [n/N] ..." lines to drive a real, accurate progress bar instead of a
+# fake time-based animation — keep this in sync with the _step calls below.
+TOTAL_STEPS=9
+_step() {
+    echo "==> [$1/$TOTAL_STEPS] $2"
+}
+
 # ============================================================================
 # Package manager abstraction
 # ============================================================================
@@ -186,11 +195,11 @@ install_mactahoe_kde_theme() {
     # by reading it) — if it's already there, the theme is already installed.
     local marker="$HOME/.local/share/plasma/look-and-feel/com.github.vinceliuice.MacTahoe-Dark"
     if [[ -d "$marker" ]]; then
-        echo "==> MacTahoe KDE global theme already installed, skipping."
+        _step 1 "MacTahoe KDE global theme already installed, skipping."
         return
     fi
 
-    echo "==> Installing MacTahoe KDE global theme..."
+    _step 1 "Installing MacTahoe KDE global theme..."
     _clone_or_skip https://github.com/vinceliuice/MacTahoe-kde.git MacTahoe-kde
     (
         cd MacTahoe-kde
@@ -205,14 +214,14 @@ install_mactahoe_kde_theme() {
 
 install_yay() {
     if [[ "$PKG_MANAGER" != "pacman" ]]; then
-        echo "==> Skipping yay (Arch/AUR-only, not used on $PKG_MANAGER)."
+        _step 2 "Skipping yay (Arch/AUR-only, not used on $PKG_MANAGER)."
         return
     fi
     if command -v yay >/dev/null 2>&1; then
-        echo "==> yay already installed, skipping."
+        _step 2 "yay already installed, skipping."
         return
     fi
-    echo "==> Installing yay (AUR helper)..."
+    _step 2 "Installing yay (AUR helper)..."
     sudo pacman -S --needed base-devel
     _clone_or_skip https://aur.archlinux.org/yay.git yay
     (
@@ -226,7 +235,7 @@ install_yay() {
 # ============================================================================
 
 install_kwin_build_deps() {
-    echo "==> Installing KWin effect build dependencies..."
+    _step 3 "Installing KWin effect build dependencies..."
     case "$PKG_MANAGER" in
         pacman)
             _ensure_packages cmake extra-cmake-modules qt6-tools kwin
@@ -273,7 +282,7 @@ install_kwin_build_deps() {
 # ============================================================================
 
 install_blur_and_kvantum() {
-    echo "==> Installing Better Blur + Kvantum..."
+    _step 4 "Installing Better Blur + Kvantum..."
     case "$PKG_MANAGER" in
         pacman)
             # kwin-effects-forceblur (AUR, "-git") tracks upstream HEAD and
@@ -311,11 +320,11 @@ install_mactahoe_icon_theme() {
     # (confirmed by reading it) — if it's already there, skip reinstalling.
     local marker="$HOME/.local/share/icons/MacTahoe"
     if [[ -d "$marker" ]]; then
-        echo "==> MacTahoe icon theme already installed, skipping."
+        _step 5 "MacTahoe icon theme already installed, skipping."
         return
     fi
 
-    echo "==> Installing MacTahoe icon theme..."
+    _step 5 "Installing MacTahoe icon theme..."
     _clone_or_skip https://github.com/vinceliuice/MacTahoe-icon-theme.git MacTahoe-icon-theme
     (
         cd MacTahoe-icon-theme
@@ -360,16 +369,16 @@ install_liquid_glass_dock() {
     local refraction_strength="${LIQUID_GLASS_REFRACTION_STRENGTH:-12}"
     local dock_opacity="${LIQUID_GLASS_DOCK_OPACITY:-85}"
 
-    echo "==> [1/4] Building/installing the Glass KWin effect..."
+    _step 6 "Building/installing the Glass KWin effect..."
     _build_kwin_plugin "$repo_url" glass "glass*.so"
 
-    echo "==> [2/4] Writing KWin blur/refraction configuration..."
+    _step 7 "Writing KWin blur/refraction configuration..."
     _glass_configure_kwin "$refraction_strength"
 
-    echo "==> [3/4] Adding window rule for the panel (${dock_opacity}% opacity)..."
+    _step 8 "Adding window rule for the panel (${dock_opacity}% opacity)..."
     _glass_add_dock_rule "$dock_opacity"
 
-    echo "==> [4/4] Activating the effect..."
+    _step 9 "Activating the effect..."
     _glass_activate_effect
 
     echo "Done. If 'Glass' isn't active, enable it under"
