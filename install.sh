@@ -2,15 +2,79 @@
 #
 # Installs the MacTahoe KDE global theme + icon theme, along with the
 # supporting tools needed to get the "macOS on KDE" look:
-#   - yay (AUR helper)
-#   - kwin-effects-forceblur (AUR, for the Better Blur KWin effect)
+#   - yay (AUR helper, Arch only)
+#   - kwin-effects-forceblur (for the Better Blur KWin effect)
 #   - kvantum (Qt theming engine)
-#   - Glass (AUR fork of forceblur, refraction effect scoped to the panel)
+#   - Glass (fork of forceblur, refraction effect scoped to the panel)
 #
-# Targets Arch-based distros running KDE Plasma 6. Safe to re-run: every
-# step below skips work that's already done instead of failing on it.
+# Targets KDE Plasma 6 on Arch (pacman), Debian/Ubuntu/KDE-neon (apt),
+# Fedora (dnf), or openSUSE (zypper). Only the pacman path has actually been
+# run end-to-end by the people maintaining this script — the others are
+# built from each project's own documented dependency lists but haven't been
+# verified on real hardware. See README's Known Issues.
+#
+# Safe to re-run: every step below skips work that's already done instead of
+# failing on it.
 
 set -euo pipefail
+
+# ============================================================================
+# Package manager abstraction
+# ============================================================================
+
+PKG_MANAGER=""
+
+detect_pkg_manager() {
+    if command -v pacman >/dev/null 2>&1; then
+        PKG_MANAGER=pacman
+    elif command -v apt-get >/dev/null 2>&1; then
+        PKG_MANAGER=apt
+        echo "    Refreshing apt package lists..."
+        sudo apt-get update -qq
+    elif command -v dnf >/dev/null 2>&1; then
+        PKG_MANAGER=dnf
+    elif command -v zypper >/dev/null 2>&1; then
+        PKG_MANAGER=zypper
+    else
+        echo "Error: no supported package manager found (pacman, apt, dnf, zypper)." >&2
+        exit 1
+    fi
+    echo "    Detected package manager: $PKG_MANAGER"
+}
+
+_pkg_installed() {
+    local pkg="$1"
+    case "$PKG_MANAGER" in
+        pacman) pacman -Qi "$pkg" &>/dev/null ;;
+        apt)    dpkg -s "$pkg" &>/dev/null 2>&1 ;;
+        # zypper's build-dep lists include "cmake(Foo)"-style virtual
+        # capabilities that rpm -q can't check by name — those always read
+        # as "not installed" here, which just means zypper re-verifies them
+        # on every run instead of us skipping them. zypper itself is
+        # idempotent, so this only costs a little time, not correctness.
+        dnf|zypper) rpm -q "$pkg" &>/dev/null 2>&1 ;;
+    esac
+}
+
+_pkg_install() {
+    case "$PKG_MANAGER" in
+        pacman) yay -S --needed --noconfirm "$@" ;;
+        apt)    sudo apt-get install -y "$@" ;;
+        dnf)    sudo dnf install -y "$@" ;;
+        zypper) sudo zypper --non-interactive install "$@" ;;
+    esac
+}
+
+# The kwin binary reports its own version regardless of which package
+# manager or distro installed it — far more portable than trying to guess
+# the right "kwin" package name to query on each package manager.
+_kwin_version() {
+    if command -v kwin_wayland >/dev/null 2>&1; then
+        kwin_wayland --version 2>/dev/null | awk '{print $2}'
+    elif command -v kwin_x11 >/dev/null 2>&1; then
+        kwin_x11 --version 2>/dev/null | awk '{print $2}'
+    fi
+}
 
 # ============================================================================
 # Shared helpers
@@ -26,25 +90,59 @@ _clone_or_skip() {
     fi
 }
 
-# Install every package in $@ that isn't already present, via yay
-# (covers both official-repo and AUR packages with one code path).
-# A failed AUR build (upstream source vs. locally installed kwin/etc. version
+# Install every package in $@ that isn't already present.
+# A failed build (upstream source vs. locally installed kwin/etc. version
 # mismatches happen) is reported but doesn't abort the whole script — one
 # broken optional package shouldn't block everything that comes after it.
 _ensure_packages() {
     local missing=()
     for pkg in "$@"; do
-        pacman -Qi "$pkg" &>/dev/null || missing+=("$pkg")
+        _pkg_installed "$pkg" || missing+=("$pkg")
     done
     if [[ ${#missing[@]} -eq 0 ]]; then
         echo "    All dependencies already installed."
         return
     fi
     echo "    Installing: ${missing[*]}"
-    if ! yay -S --needed --noconfirm "${missing[@]}"; then
+    if ! _pkg_install "${missing[@]}"; then
         echo "    Warning: failed to install one or more of: ${missing[*]}" >&2
         echo "    Continuing with the rest of the script — see the build output above for why." >&2
     fi
+}
+
+# Clone, build, and install a KWin effect plugin from source. Shared by
+# Better Blur (non-Arch) and Glass (all distros) since they use the same
+# CMake-based build and their dependency lists overlap almost completely.
+_build_kwin_plugin() {
+    local repo_url="$1" name="$2" plugin_glob="$3"
+    local stamp_file="$HOME/.cache/kwin-${name}-built-version"
+    local kwin_version
+    kwin_version="$(_kwin_version)"
+
+    # Skip only if we've already built against this exact kwin version AND
+    # the plugin is still on disk — a kwin upgrade invalidates the ABI and
+    # silently breaks the effect otherwise (documented upstream behavior).
+    if [[ -n "$kwin_version" && -f "$stamp_file" && "$(cat "$stamp_file")" == "$kwin_version" ]] \
+        && find /usr/lib* -path "*kwin*effects/plugins/${plugin_glob}" 2>/dev/null | grep -q .; then
+        echo "    $name already built for kwin $kwin_version, skipping."
+        return
+    fi
+
+    echo "    Building $name for kwin ${kwin_version:-unknown}..."
+    local build_dir
+    build_dir="$(mktemp -d "/tmp/kwin-${name}-build.XXXXXX")"
+    trap '[[ -d "'"$build_dir"'" ]] && rm -rf "'"$build_dir"'"' RETURN
+
+    git clone --depth=1 "$repo_url" "$build_dir/src"
+    (
+        cd "$build_dir/src"
+        mkdir build && cd build
+        cmake .. -DCMAKE_INSTALL_PREFIX=/usr
+        make -j"$(nproc)"
+        sudo make install
+    )
+    mkdir -p "$(dirname "$stamp_file")"
+    [[ -n "$kwin_version" ]] && echo "$kwin_version" > "$stamp_file"
 }
 
 # ============================================================================
@@ -53,10 +151,7 @@ _ensure_packages() {
 
 preflight_checks() {
     echo "==> Running preflight checks..."
-    if ! command -v pacman >/dev/null 2>&1; then
-        echo "Error: pacman not found — this script targets Arch-based distros." >&2
-        exit 1
-    fi
+    detect_pkg_manager
     if ! command -v kwriteconfig6 >/dev/null 2>&1; then
         echo "Error: kwriteconfig6 not found — this script targets KDE Plasma 6." >&2
         exit 1
@@ -85,7 +180,7 @@ _sudo_keepalive_start() {
 # ============================================================================
 
 install_mactahoe_kde_theme() {
-    sudo pacman -S --needed git base-devel
+    _ensure_packages git
 
     # MacTahoe-kde's own install.sh copies the Dark variant here (confirmed
     # by reading it) — if it's already there, the theme is already installed.
@@ -105,15 +200,20 @@ install_mactahoe_kde_theme() {
 }
 
 # ============================================================================
-# yay (AUR helper) — needed for kwin-effects-forceblur
+# yay (AUR helper) — Arch only; other distros build from source directly
 # ============================================================================
 
 install_yay() {
+    if [[ "$PKG_MANAGER" != "pacman" ]]; then
+        echo "==> Skipping yay (Arch/AUR-only, not used on $PKG_MANAGER)."
+        return
+    fi
     if command -v yay >/dev/null 2>&1; then
         echo "==> yay already installed, skipping."
         return
     fi
     echo "==> Installing yay (AUR helper)..."
+    sudo pacman -S --needed base-devel
     _clone_or_skip https://aur.archlinux.org/yay.git yay
     (
         cd yay
@@ -122,17 +222,84 @@ install_yay() {
 }
 
 # ============================================================================
+# KWin effect build dependencies (Better Blur + Glass share these)
+# ============================================================================
+
+install_kwin_build_deps() {
+    echo "==> Installing KWin effect build dependencies..."
+    case "$PKG_MANAGER" in
+        pacman)
+            _ensure_packages cmake extra-cmake-modules qt6-tools kwin
+            ;;
+        apt)
+            # Source: taj-ny/kwin-effects-forceblur + 4v3ngR/kwin-effects-glass
+            # READMEs, Debian/Kubuntu/Neon Wayland dependency lists.
+            _ensure_packages cmake g++ extra-cmake-modules qt6-tools-dev \
+                kwin-dev libkf6configwidgets-dev gettext libkf6crash-dev \
+                libkf6globalaccel-dev libkf6kio-dev libkf6service-dev \
+                libkf6notifications-dev libkf6kcmutils-dev libkdecorations3-dev \
+                libxcb-composite0-dev libxcb-randr0-dev libxcb-shm0-dev \
+                vulkan-headers
+            ;;
+        dnf)
+            # Source: same upstream READMEs, Fedora 41/42 Wayland dependency lists.
+            _ensure_packages cmake extra-cmake-modules gcc-c++ \
+                kf6-kwindowsystem-devel plasma-workspace-devel libplasma-devel \
+                qt6-qtbase-private-devel qt6-qtbase-devel kwin-devel \
+                kf6-knotifications-devel kf6-kio-devel kf6-kcrash-devel \
+                kf6-ki18n-devel kf6-kguiaddons-devel libepoxy-devel \
+                kf6-kglobalaccel-devel kf6-kcmutils-devel kf6-kconfigwidgets-devel \
+                kf6-kdeclarative-devel kdecoration-devel wayland-devel libdrm-devel
+            ;;
+        zypper)
+            # Source: same upstream READMEs, openSUSE Wayland dependency lists.
+            _ensure_packages cmake-full gcc-c++ kf6-extra-cmake-modules \
+                kcoreaddons-devel kguiaddons-devel kconfigwidgets-devel \
+                kwindowsystem-devel ki18n-devel kiconthemes-devel kpackage-devel \
+                frameworkintegration-devel kcmutils-devel kirigami2-devel \
+                "cmake(KF6Config)" "cmake(KF6CoreAddons)" "cmake(KF6FrameworkIntegration)" \
+                "cmake(KF6GuiAddons)" "cmake(KF6I18n)" "cmake(KF6KCMUtils)" \
+                "cmake(KF6KirigamiPlatform)" "cmake(KF6WindowSystem)" "cmake(Qt6Core)" \
+                "cmake(Qt6DBus)" "cmake(Qt6Quick)" "cmake(Qt6Svg)" "cmake(Qt6Widgets)" \
+                "cmake(Qt6Xml)" "cmake(Qt6UiTools)" "cmake(KF6Crash)" "cmake(KF6GlobalAccel)" \
+                "cmake(KF6KIO)" "cmake(KF6Service)" "cmake(KF6Notifications)" \
+                libepoxy-devel kwin6-devel
+            ;;
+    esac
+}
+
+# ============================================================================
 # Blur effect + Kvantum theming engine
 # ============================================================================
 
 install_blur_and_kvantum() {
     echo "==> Installing Better Blur + Kvantum..."
-    # kwin-effects-forceblur (AUR, "-git") tracks upstream HEAD and can fail
-    # to build against whatever kwin version Arch currently ships — its own
-    # blur.cpp unconditionally includes wayland/blur.h, which isn't present
-    # in every kwin package release. That's an upstream compatibility issue,
-    # not fixable from here; _ensure_packages treats it as non-fatal.
-    _ensure_packages kwin-effects-forceblur kvantum
+    case "$PKG_MANAGER" in
+        pacman)
+            # kwin-effects-forceblur (AUR, "-git") tracks upstream HEAD and
+            # can fail to build against whatever kwin version Arch currently
+            # ships — its own blur.cpp unconditionally includes
+            # wayland/blur.h, which isn't present in every kwin package
+            # release. That's an upstream compatibility issue, not fixable
+            # from here; _ensure_packages treats it as non-fatal.
+            _ensure_packages kwin-effects-forceblur kvantum
+            ;;
+        apt)
+            _ensure_packages qt6-style-kvantum
+            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
+                forceblur "forceblur*.so"
+            ;;
+        dnf)
+            _ensure_packages kvantum
+            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
+                forceblur "forceblur*.so"
+            ;;
+        zypper)
+            _ensure_packages kvantum-manager
+            _build_kwin_plugin https://github.com/taj-ny/kwin-effects-forceblur \
+                forceblur "forceblur*.so"
+            ;;
+    esac
 }
 
 # ============================================================================
@@ -192,56 +359,21 @@ install_liquid_glass_dock() {
     # bend without going cartoonish — tune to taste.
     local refraction_strength="${LIQUID_GLASS_REFRACTION_STRENGTH:-12}"
     local dock_opacity="${LIQUID_GLASS_DOCK_OPACITY:-85}"
-    local build_dir
-    build_dir="$(mktemp -d /tmp/kwin-glass-build.XXXXXX)"
-    trap '[[ -d "$build_dir" ]] && rm -rf "$build_dir"' RETURN
 
-    echo "==> [1/5] Checking system dependencies..."
-    _ensure_packages cmake extra-cmake-modules base-devel git qt6-tools kwin
+    echo "==> [1/4] Building/installing the Glass KWin effect..."
+    _build_kwin_plugin "$repo_url" glass "glass*.so"
 
-    echo "==> [2/5] Building/installing the Glass KWin effect..."
-    _glass_build_effect "$repo_url" "$build_dir"
-
-    echo "==> [3/5] Writing KWin blur/refraction configuration..."
+    echo "==> [2/4] Writing KWin blur/refraction configuration..."
     _glass_configure_kwin "$refraction_strength"
 
-    echo "==> [4/5] Adding window rule for the panel (${dock_opacity}% opacity)..."
+    echo "==> [3/4] Adding window rule for the panel (${dock_opacity}% opacity)..."
     _glass_add_dock_rule "$dock_opacity"
 
-    echo "==> [5/5] Activating the effect..."
+    echo "==> [4/4] Activating the effect..."
     _glass_activate_effect
 
     echo "Done. If 'Glass' isn't active, enable it under"
     echo "System Settings > Apps & Windows > Desktop Effects."
-}
-
-# --- shader build/install ----------------------------------------------------
-_glass_build_effect() {
-    local repo_url="$1" build_dir="$2"
-    local stamp_file="$HOME/.cache/kwin-glass-built-version"
-    local kwin_version
-    kwin_version="$(pacman -Q kwin 2>/dev/null | awk '{print $2}')"
-
-    # Skip only if we've already built against this exact kwin version AND
-    # the plugin is still on disk — a kwin upgrade invalidates the ABI and
-    # silently breaks the effect otherwise (documented upstream behavior).
-    if [[ -f "$stamp_file" && "$(cat "$stamp_file")" == "$kwin_version" ]] \
-        && find /usr/lib* -path '*kwin*effects/plugins/glass*.so' 2>/dev/null | grep -q .; then
-        echo "    glass.so already built for kwin $kwin_version, skipping."
-        return
-    fi
-
-    echo "    Building for kwin $kwin_version..."
-    git clone --depth=1 "$repo_url" "$build_dir/src"
-    (
-        cd "$build_dir/src"
-        mkdir build && cd build
-        cmake .. -DCMAKE_INSTALL_PREFIX=/usr
-        make -j"$(nproc)"
-        sudo make install
-    )
-    mkdir -p "$(dirname "$stamp_file")"
-    echo "$kwin_version" > "$stamp_file"
 }
 
 # --- kwinrc: disable stock blur, enable Glass + refraction, scope to dock ---
@@ -354,6 +486,7 @@ main() {
     _sudo_keepalive_start
     install_mactahoe_kde_theme
     install_yay
+    install_kwin_build_deps
     install_blur_and_kvantum
     install_mactahoe_icon_theme
     install_liquid_glass_dock
@@ -361,7 +494,6 @@ main() {
 }
 
 main
-echo""
-echo""
-echo""
-echo"your install is finished"
+echo ""
+echo ""
+echo "your install is finished"
