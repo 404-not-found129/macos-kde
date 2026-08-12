@@ -415,6 +415,7 @@ _glass_configure_kwin() {
     kwriteconfig6 --file kwinrc --group "$group" --key WindowClasses "plasmashell"
     kwriteconfig6 --file kwinrc --group "$group" --key BlurMatching --type bool true
     kwriteconfig6 --file kwinrc --group "$group" --key BlurNonMatching --type bool false
+    
 }
 
 # --- kwinrulesrc: 85% opacity rule for the panel (idempotent) ---------------
@@ -494,4 +495,4 @@ main() {
 main
 echo ""
 echo ""
-echo "your install is finished"
+echo "your install is finished if there is any problems please report it on my github"
