@@ -492,7 +492,21 @@ main() {
     print_post_install_instructions
 }
 
+
+
+
+git clone https://github.com/vinceliuice/WhiteSur-wallpapers.git
+cd WhiteSur-wallpapers
+chmod +x install-wallpapers.sh
+./install-wallpapers.sh
+
+
+
+
+
 main
 echo ""
 echo ""
 echo "your install is finished if there is any problems please report it on my github"
+echo""
+echo"also there are alot of macos wallpapers in the wallpapers setting"
